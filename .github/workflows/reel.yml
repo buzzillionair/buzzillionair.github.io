@@ -1,0 +1,24 @@
+# Buzz's Reels (BZ34.2): turns a painting into a short "painting itself" video on GitHub's computers,
+# never on hivemind. Buzz drops reels/todo/<id>.json; this makes reels/out/<id>.mp4 and removes the todo.
+name: reel
+on:
+  push:
+    paths: ["reels/todo/*.json"]
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency: reel
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg librsvg2-bin
+      - run: python3 reels/make.py
+      - run: |
+          git config user.name "Buzz"
+          git config user.email "buzz@users.noreply.github.com"
+          git add -A reels
+          git commit -m "Buzz: made a reel" || exit 0
+          git pull --rebase -q && git push -q
