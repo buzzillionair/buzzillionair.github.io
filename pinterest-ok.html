@@ -1,0 +1,9 @@
+<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=robots content=noindex><title>Pinterest code for Buzz</title></head>
+<body style="font-family:system-ui;text-align:center;padding:30px;background:#fffaf0;color:#2b2112">
+<div style="font-size:56px">🐝</div><h1>Nearly done</h1>
+<p>Copy this code and paste it into the setup command. Nothing was sent anywhere.</p>
+<p><input id=c readonly style="font-size:18px;width:90%;padding:10px"></p>
+<p><button onclick="navigator.clipboard.writeText(document.getElementById('c').value);this.textContent='Copied'" style="font-size:18px;padding:10px 20px">Copy</button></p>
+<script>document.getElementById('c').value=new URLSearchParams(location.search).get('code')||'(no code here)'</script>
+</body></html>
