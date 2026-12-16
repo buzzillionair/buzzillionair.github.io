@@ -10,6 +10,21 @@ import tempfile
 
 FPS = 24
 W, H = 1080, 1920
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+
+def overlays(d: str, top: str, cta: str, cta_from: float) -> str:
+    """BZ54: a hook at the top all through, and her call to action at the bottom once the painting is finished."""
+    if not os.path.exists(FONT) or not (top or cta):
+        return ""
+    out = ""
+    for name, text, y, when in (("top", top, "150", ""), ("cta", cta, "h-260", f":enable='gte(t,{cta_from:.2f})'")):
+        if not text:
+            continue
+        open(f"{d}/{name}.txt", "w").write(text[:60])
+        out += (f",drawtext=fontfile={FONT}:textfile={d}/{name}.txt:fontsize=52:fontcolor=0x2b2112:box=1:boxcolor=0xffd54a@0.9"
+                f":boxborderw=22:x=(w-text_w)/2:y={y}{when}")
+    return out
 
 
 def parts(svg: str):
@@ -42,7 +57,8 @@ def make(spec_path: str) -> None:
     with tempfile.TemporaryDirectory() as d:
         last = None
         for f in range(build + hold):
-            k = len(draw) if f >= build else max(1, round(len(draw) * ((f + 1) / build) ** 1.3))
+            # BZ54: people scroll past in 2-5 s, so the first frame already shows a third of the painting
+            k = len(draw) if f >= build else max(1, round(len(draw) * (0.35 + 0.65 * ((f + 1) / build) ** 1.3)))
             png = f"{d}/f{f:05d}.png"
             if k == last:
                 os.link(f"{d}/f{f - 1:05d}.png", png)
@@ -53,7 +69,8 @@ def make(spec_path: str) -> None:
             last = k
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(FPS), "-i", f"{d}/f%05d.png",
                         "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-shortest",
-                        "-vf", f"scale={W}:-2,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0xfffaf0,format=yuv420p",
+                        "-vf", f"scale={W}:-2,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=0xfffaf0"
+                        + overlays(d, spec.get("top", ""), spec.get("cta", ""), build / FPS) + ",format=yuv420p",
                         "-c:v", "libx264", "-profile:v", "high", "-preset", "medium", "-crf", "20", "-r", str(FPS),
                         "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", f"reels/out/{rid}.mp4"], check=True)
     os.remove(spec_path)
