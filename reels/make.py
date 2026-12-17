@@ -47,9 +47,118 @@ def parts(svg: str):
     return head, "".join(defs), draw
 
 
+BG = "0xfffaf0"
+FONT_R = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+FX = {  # BZ72 paint-reveal layers, made from the finished picture
+    "pencil": "format=gray,edgedetect=low=0.06:high=0.2,negate,eq=contrast=1.4",
+    "wash": "hue=s=0.25,eq=brightness=0.05:contrast=0.85",
+}
+
+
+def _wrap(text: str, n: int = 22) -> str:
+    words, lines, cur = (text or "").split(), [], ""
+    for w in words:
+        if len(cur) + len(w) + 1 > n and cur:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = (cur + " " + w).strip()
+    if cur:
+        lines.append(cur)
+    return "\n".join(lines[:5])
+
+
+def _src_png(d: str, i: int, sl: dict, spec: dict) -> str | None:
+    """The picture for one slide as a PNG (None for a plain card)."""
+    import base64
+    src = sl.get("src", "")
+    out = f"{d}/src{i}.png"
+    if src in ("svg", "painting", "pencil", "wash"):
+        full = f"{d}/full.png"
+        if not os.path.exists(full):
+            if spec.get("svg"):
+                open(f"{d}/p.svg", "w").write(spec["svg"])
+                subprocess.run(["rsvg-convert", "-w", str(W), "-b", "#fffaf0", "-o", full, f"{d}/p.svg"], check=True)
+            else:
+                open(f"{d}/p.jpg", "wb").write(base64.b64decode(spec["jpeg"]))
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", f"{d}/p.jpg", full], check=True)
+        if src in FX:
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", full, "-vf", FX[src], out], check=True)
+            return out
+        return full
+    if src.startswith("b64:"):
+        open(f"{d}/in{i}.jpg", "wb").write(base64.b64decode(src[4:]))
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", f"{d}/in{i}.jpg", out], check=True)
+        return out
+    if src.startswith("file:"):
+        path = os.path.normpath(src[5:])
+        if path.startswith("..") or os.path.isabs(path) or not os.path.exists(path):
+            return None
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path, out], check=True)
+        return out
+    return None
+
+
+def _still(d: str, i: int, sl: dict, spec: dict) -> str:
+    """One 1080x1920 frame: the picture centred on cream, or a big text card, with its caption."""
+    out = f"{d}/still{i}.png"
+    pic = _src_png(d, i, sl, spec)
+    vf = []
+    if pic:
+        inp = ["-i", pic]
+        vf.append(f"scale={W - 80}:{H - 520}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color={BG}")
+    else:
+        inp = ["-f", "lavfi", "-i", f"color=c={sl.get('bg', '0xffd54a')}:s={W}x{H}"]
+    if sl.get("big") and os.path.exists(FONT):
+        open(f"{d}/big{i}.txt", "w").write(_wrap(sl["big"], 14))
+        vf.append(f"drawtext=fontfile={FONT}:textfile={d}/big{i}.txt:fontsize=96:fontcolor=0x2b2112:line_spacing=18"
+                  f":x=(w-text_w)/2:y=(h-text_h)/2-120")
+    if sl.get("text") and os.path.exists(FONT):
+        open(f"{d}/cap{i}.txt", "w").write(_wrap(sl["text"], 26))
+        y = "h-470" if pic else "(h/2)+140"
+        vf.append(f"drawtext=fontfile={FONT}:textfile={d}/cap{i}.txt:fontsize=54:fontcolor=0x2b2112:line_spacing=12"
+                  f":box=1:boxcolor=0xfffaf0@0.92:boxborderw=24:x=(w-text_w)/2:y={y}")
+    vf.append("format=rgb24")  # the pencil layer is grey: keep every still in colour so the frames match
+    cmd = ["ffmpeg", "-y", "-loglevel", "error"] + inp + ["-frames:v", "1", "-vf", ",".join(vf)]
+    subprocess.run(cmd + [out], check=True)
+    return out
+
+
+def make_slides(spec: dict, rid: str) -> None:
+    """BZ72 promo formats: a short slideshow with soft cross-fades (paint-reveal layers, real hive then her
+    painting, painting then products then price, three facts, an offer card)."""
+    sl = spec["slides"][:7]
+    durs = [max(0.6, min(4.0, float(x.get("secs", 2.2)))) for x in sl]
+    T = 0.4
+    os.makedirs("reels/out", exist_ok=True)
+    with tempfile.TemporaryDirectory() as d:
+        stills = [_still(d, i, x, spec) for i, x in enumerate(sl)]
+        cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+        for p, t in zip(stills, durs):
+            cmd += ["-loop", "1", "-t", f"{t + T:.2f}", "-framerate", str(FPS), "-i", p]
+        cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+        chain, last, off = [], "[0:v]", 0.0
+        for i in range(1, len(stills)):
+            off += durs[i - 1]
+            chain.append(f"{last}[{i}:v]xfade=transition=fade:duration={T}:offset={off:.2f}[x{i}]")
+            last = f"[x{i}]"
+        total = sum(durs) + T
+        cta_from = sum(durs[:-1])
+        chain.append(f"{last}fps={FPS}" + overlays(d, spec.get("top", ""), spec.get("cta", ""), cta_from) + ",format=yuv420p[v]")
+        cmd += ["-filter_complex", ";".join(chain), "-map", "[v]", "-map", f"{len(stills)}:a", "-t", f"{total:.2f}",
+                "-c:v", "libx264", "-profile:v", "high", "-preset", "medium", "-crf", "20", "-r", str(FPS),
+                "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", f"reels/out/{rid}.mp4"]
+        subprocess.run(cmd, check=True)
+
+
 def make(spec_path: str) -> None:
     rid = os.path.splitext(os.path.basename(spec_path))[0]
     spec = json.load(open(spec_path))
+    if spec.get("slides"):
+        make_slides(spec, rid)
+        os.remove(spec_path)
+        print(f"made reels/out/{rid}.mp4 ({spec.get('format', 'slides')}, {len(spec['slides'])} slides)")
+        return
     head, defs, draw = parts(spec["svg"])
     secs = max(6, min(15, int(spec.get("seconds", 9))))
     build, hold = int(FPS * secs * 0.7), int(FPS * secs * 0.3)
