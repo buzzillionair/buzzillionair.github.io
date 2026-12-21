@@ -151,6 +151,150 @@ def make_slides(spec: dict, rid: str) -> None:
         subprocess.run(cmd, check=True)
 
 
+# ---------- BZ106: Buzz herself at her easel (Tom: "a video of her... Buzz actually painting like how you see it in the meadow") ----------
+EASEL = {"x": 400, "y": 400, "w": 600, "h": 750}   # the canvas on the easel (the painting is 800x1000, same shape)
+GROUND = 1380
+
+
+def _meadow() -> str:
+    """Her meadow behind the easel: soft sky, hills, grass, a few flowers (plain SVG, same every frame)."""
+    import random
+    rng = random.Random(7)
+    o = ['<defs><linearGradient id="bzsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bfe3f7"/>'
+         '<stop offset="1" stop-color="#fff4d6"/></linearGradient></defs>',
+         f'<rect width="{W}" height="{H}" fill="url(#bzsky)"/>',
+         '<ellipse cx="200" cy="1330" rx="520" ry="170" fill="#a9cf86"/><ellipse cx="900" cy="1350" rx="560" ry="190" fill="#9cc47a"/>',
+         f'<rect y="{GROUND}" width="{W}" height="{H - GROUND}" fill="#7fb05a"/>',
+         '<circle cx="930" cy="170" r="70" fill="#fff1a8" opacity=".9"/>']
+    for _ in range(26):
+        x, y = rng.uniform(20, W - 20), rng.uniform(GROUND + 30, H - 40)
+        c = rng.choice(["#ffffff", "#ffd6e8", "#fff27a", "#c9b8ff", "#ffb07a"])
+        o.append(f'<path d="M{x:.0f} {y:.0f} v28" stroke="#4f7d36" stroke-width="3"/>')
+        o += [f'<circle cx="{x + 9 * __import__("math").cos(a):.0f}" cy="{y - 4 + 9 * __import__("math").sin(a):.0f}" r="7" fill="{c}"/>'
+              for a in (0, 1.26, 2.51, 3.77, 5.03)]
+        o.append(f'<circle cx="{x:.0f}" cy="{y - 4:.0f}" r="5" fill="#e9a400"/>')
+    return "".join(o)
+
+
+def _easel() -> str:
+    e = EASEL
+    cx, bot = e["x"] + e["w"] / 2, e["y"] + e["h"]
+    return (f'<path d="M{cx - 250:.0f} {GROUND + 120} L{cx - 40:.0f} {e["y"] - 60} M{cx + 250:.0f} {GROUND + 120} L{cx + 40:.0f} {e["y"] - 60} '
+            f'M{cx:.0f} {e["y"] - 60} L{cx + 30:.0f} {GROUND + 90}" stroke="#8a5a2c" stroke-width="18" stroke-linecap="round" fill="none"/>'
+            f'<rect x="{e["x"] - 30}" y="{bot}" width="{e["w"] + 60}" height="22" rx="6" fill="#6f4520"/>'
+            f'<rect x="{e["x"] - 10}" y="{e["y"] - 10}" width="{e["w"] + 20}" height="{e["h"] + 20}" fill="#efe6d2" stroke="#6f4520" stroke-width="6"/>')
+
+
+def _canvas(defs: str, draw: list, k: int) -> str:
+    e = EASEL
+    return (f'<svg x="{e["x"]}" y="{e["y"]}" width="{e["w"]}" height="{e["h"]}" viewBox="0 0 800 1000" preserveAspectRatio="none">'
+            f'<rect width="800" height="1000" fill="#fbf7ee"/>{defs}{"".join(draw[:k])}</svg>')
+
+
+def _pot() -> str:
+    return ('<ellipse cx="300" cy="1455" rx="70" ry="20" fill="#5a3a1a"/><rect x="240" y="1395" width="120" height="62" rx="12" fill="#3f7fbf"/>'
+            '<ellipse cx="300" cy="1397" rx="60" ry="16" fill="#e98a3a"/>')
+
+
+def _munchalot(t: float) -> str:
+    """Sir Munchalot, her caterpillar friend, watching from his leaf."""
+    import math
+    o = ['<ellipse cx="900" cy="1640" rx="150" ry="40" fill="#5f9a3e"/>']
+    for i in range(6):
+        x = 820 + i * 34
+        y = 1600 - (10 * math.sin(t * 4 + i * .6) if i == 5 else 3 * math.sin(t * 3 + i))
+        o.append(f'<circle cx="{x}" cy="{y:.0f}" r="{30 if i == 5 else 25}" fill="{"#ffd33f" if i % 2 else "#b5e555"}" stroke="#3b2a1a" stroke-width="3"/>')
+    hy = 1600 - 10 * math.sin(t * 4 + 3)
+    o.append(f'<circle cx="1000" cy="{hy - 6:.0f}" r="6" fill="#1e1a10"/><circle cx="1016" cy="{hy - 6:.0f}" r="6" fill="#1e1a10"/>'
+             f'<path d="M998 {hy + 8:.0f} q10 8 20 0" stroke="#1e1a10" stroke-width="3" fill="none"/>')
+    return "".join(o)
+
+
+def _buzz(x: float, y: float, k: float, f: int, tip: tuple, paint: str) -> str:
+    """Buzz as she looks in her meadow (yellow body, two black stripes, black head, white eye, pale wings),
+    with an arm and a long brush reaching to the brush tip."""
+    import math
+    flap = 16 if f % 2 else 6
+    sx, sy = x + 14 * k, y + 8 * k                      # shoulder
+    dx, dy = tip[0] - sx, tip[1] - sy
+    dist = max(1.0, math.hypot(dx, dy))
+    hx, hy = sx + dx / dist * min(28 * k, dist * .4), sy + dy / dist * min(28 * k, dist * .4)
+    return (f'<g transform="translate({x:.0f} {y:.0f}) scale({k})">'
+            f'<ellipse cx="-8" cy="-24" rx="12" ry="{flap}" fill="#e6f6ff" opacity=".85" stroke="#9cc3d8" stroke-width=".6"/>'
+            f'<ellipse cx="-20" cy="-20" rx="10" ry="{flap * .8:.1f}" fill="#e6f6ff" opacity=".7" stroke="#9cc3d8" stroke-width=".6"/>'
+            '<ellipse cx="0" cy="0" rx="26" ry="18" fill="#f5b301"/>'
+            '<path d="M-8 -17 q-5 17 0 34 M4 -18 q-5 18 0 36" stroke="#1e1a10" stroke-width="7" fill="none"/>'
+            '<path d="M-26 0 l-8 3 l8 3z" fill="#1e1a10"/>'
+            '<circle cx="22" cy="-4" r="11" fill="#1e1a10"/><circle cx="26" cy="-7" r="3.5" fill="#fff"/>'
+            '<path d="M22 -14 q2 -10 8 -12 M18 -14 q-2 -10 2 -14" stroke="#1e1a10" stroke-width="1.6" fill="none"/>'
+            '<circle cx="30" cy="-26" r="2" fill="#1e1a10"/><circle cx="20" cy="-28" r="2" fill="#1e1a10"/></g>'
+            f'<path d="M{sx:.0f} {sy:.0f} L{hx:.0f} {hy:.0f}" stroke="#1e1a10" stroke-width="{2.4 * k:.0f}" stroke-linecap="round"/>'
+            f'<path d="M{hx:.0f} {hy:.0f} L{tip[0]:.0f} {tip[1]:.0f}" stroke="#a0662a" stroke-width="{1.6 * k:.0f}" stroke-linecap="round"/>'
+            f'<circle cx="{tip[0]:.0f}" cy="{tip[1]:.0f}" r="{1.8 * k:.0f}" fill="{paint}" stroke="#1e1a10" stroke-width="2"/>')
+
+
+def easel_frames(spec: dict, fps: int = FPS):
+    """Yields (frame number, SVG) for Buzz painting at her easel: canvas fills stroke by stroke, two dips in the
+    paint pot, she steps back to look, then the finished painting fills the screen."""
+    import math
+    head, defs, draw = parts(spec["svg"])
+    secs = max(8, min(12, int(spec.get("seconds", 10))))
+    n = secs * fps
+    paint_end, back_end = int(n * .68), int(n * .8)
+    dips = [(int(n * .22), int(n * .27)), (int(n * .45), int(n * .5))]
+    bg, easel, pot = _meadow(), _easel(), _pot()
+    colours = ["#e98a3a", "#f2c22a", "#7fa8d6", "#9bbf8a", "#e7a1b0"]
+    e = EASEL
+    painting_frames = paint_end - sum(b - a for a, b in dips)
+    done = 0
+    for f in range(n):
+        t = f / fps
+        dipping = next((a for a, b in dips if a <= f < b), None)
+        if f < paint_end and dipping is None:
+            done += 1
+        k = len(draw) if f >= paint_end else max(1, round(len(draw) * (0.12 + 0.88 * (done / max(1, painting_frames)) ** 1.2)))
+        if f >= back_end:  # the finished painting, full screen
+            yield f, (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">'
+                      f'<rect width="{W}" height="{H}" fill="#fffaf0"/><svg x="40" y="{(H - 1250) // 2}" width="1000" height="1250" viewBox="0 0 800 1000">'
+                      f'{defs}{"".join(draw)}</svg></svg>')
+            continue
+        bob = 14 * math.sin(t * 2 * math.pi * 1.1)
+        bx, by = 215, 1010 + bob
+        if paint_end <= f < back_end:  # steps back to look
+            p = (f - paint_end) / max(1, back_end - paint_end)
+            bx -= 90 * math.sin(p * math.pi / 2)
+            tip = (bx + 120, by + 230)
+        elif dipping is not None:
+            tip = (300 + 20 * math.sin(t * 9), 1400)
+        else:
+            tip = (e["x"] + e["w"] * (.5 + .38 * math.sin(t * 2.3)), e["y"] + e["h"] * (.5 + .38 * math.sin(t * 1.7 + 1)))
+        paint = colours[sum(1 for a, _ in dips if f >= a) % len(colours)]
+        yield f, (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 {W} {H}" width="{W}" height="{H}">'
+                  f'{bg}{easel}{_canvas(defs, draw, k)}{pot}{_munchalot(t)}{_buzz(bx, by, 5.2, f, tip, paint)}</svg>')
+
+
+def make_easel(spec: dict, rid: str) -> None:
+    os.makedirs("reels/out", exist_ok=True)
+    with tempfile.TemporaryDirectory() as d:
+        n, cta_from = 0, 0.0
+        last = None
+        for f, svg in easel_frames(spec):
+            png = f"{d}/f{f:05d}.png"
+            if svg == last:
+                os.link(f"{d}/f{f - 1:05d}.png", png)
+            else:
+                open(f"{d}/s.svg", "w").write(svg)
+                subprocess.run(["rsvg-convert", "-w", str(W), "-h", str(H), "-b", "#fffaf0", "-o", png, f"{d}/s.svg"], check=True)
+                last = svg
+            n = f + 1
+        cta_from = n * .8 / FPS
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(FPS), "-i", f"{d}/f%05d.png",
+                        "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-shortest",
+                        "-vf", f"scale={W}:{H}" + overlays(d, spec.get("top", ""), spec.get("cta", ""), cta_from) + ",format=yuv420p",
+                        "-c:v", "libx264", "-profile:v", "high", "-preset", "medium", "-crf", "20", "-r", str(FPS),
+                        "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", f"reels/out/{rid}.mp4"], check=True)
+
+
 def make(spec_path: str) -> None:
     rid = os.path.splitext(os.path.basename(spec_path))[0]
     spec = json.load(open(spec_path))
@@ -158,6 +302,11 @@ def make(spec_path: str) -> None:
         make_slides(spec, rid)
         os.remove(spec_path)
         print(f"made reels/out/{rid}.mp4 ({spec.get('format', 'slides')}, {len(spec['slides'])} slides)")
+        return
+    if spec.get("format") == "buzz_paints":
+        make_easel(spec, rid)
+        os.remove(spec_path)
+        print(f"made reels/out/{rid}.mp4 (Buzz at her easel)")
         return
     head, defs, draw = parts(spec["svg"])
     secs = max(6, min(15, int(spec.get("seconds", 9))))
