@@ -44,7 +44,33 @@ def parts(svg: str):
             els.append(body[start:m.end()])
     defs = [e for e in els if e.startswith(("<defs", "<style", "<linearGradient", "<radialGradient", "<filter", "<clipPath"))]
     draw = [e for e in els if e not in defs]
+    if any(e.startswith("<image") for e in draw) and len(draw) < 12:
+        return head, *_brushed(draw)
     return head, "".join(defs), draw
+
+
+def _brushed(draw: list, n: int = 56):
+    """BZ108: a painting from her image model is one picture, not strokes. So it appears brush stroke by brush stroke:
+    the picture sits once in defs and each step shows it through one more stroke-shaped window, top to bottom."""
+    import random
+    img = next(e for e in draw if e.startswith("<image"))
+    before = [e for e in draw[:draw.index(img)]]
+    after = [e for e in draw[draw.index(img) + 1:]]
+    rng = random.Random(len(img))
+    pic = re.sub(r"^<image", '<image id="aipic"', img, count=1)
+    m = re.search(r'\bx="([\d.]+)"[^>]*?\by="([\d.]+)"[^>]*?\bwidth="([\d.]+)"[^>]*?\bheight="([\d.]+)"', img)
+    x0, y0, w, h = (float(v) for v in m.groups()) if m else (0.0, 0.0, 800.0, 1000.0)
+    clips, steps = [], []
+    for i in range(n):
+        p = i / (n - 1)
+        cy = y0 + h * min(1, max(0, p + rng.uniform(-.12, .12)))
+        cx = x0 + w * rng.uniform(.1, .9)
+        rx, ry, a = w * rng.uniform(.28, .5), h * rng.uniform(.06, .12), rng.uniform(-25, 25)
+        clips.append(f'<clipPath id="bs{i}"><ellipse cx="{cx:.0f}" cy="{cy:.0f}" rx="{rx:.0f}" ry="{ry:.0f}" '
+                     f'transform="rotate({a:.0f} {cx:.0f} {cy:.0f})"/></clipPath>')
+        steps.append(f'<use xlink:href="#aipic" clip-path="url(#bs{i})"/>')
+    steps.append('<use xlink:href="#aipic"/>')  # the last step is the whole picture, nothing missed
+    return f'<defs>{pic}{"".join(clips)}</defs>', before + steps + after
 
 
 BG = "0xfffaf0"
@@ -254,7 +280,7 @@ def easel_frames(spec: dict, fps: int = FPS):
             done += 1
         k = len(draw) if f >= paint_end else max(1, round(len(draw) * (0.12 + 0.88 * (done / max(1, painting_frames)) ** 1.2)))
         if f >= back_end:  # the finished painting, full screen
-            yield f, (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">'
+            yield f, (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 {W} {H}" width="{W}" height="{H}">'
                       f'<rect width="{W}" height="{H}" fill="#fffaf0"/><svg x="40" y="{(H - 1250) // 2}" width="1000" height="1250" viewBox="0 0 800 1000">'
                       f'{defs}{"".join(draw)}</svg></svg>')
             continue
