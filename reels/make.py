@@ -11,6 +11,7 @@ import tempfile
 FPS = 24
 W, H = 1080, 1920
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+HAND = "reels/hand.ttf"  # BZ117: her hand-lettered font (Patrick Hand, SIL Open Font License), put here by Buzz
 
 
 def overlays(d: str, top: str, cta: str, cta_from: float) -> str:
@@ -45,7 +46,8 @@ def parts(svg: str):
     defs = [e for e in els if e.startswith(("<defs", "<style", "<linearGradient", "<radialGradient", "<filter", "<clipPath"))]
     draw = [e for e in els if e not in defs]
     if any(e.startswith("<image") for e in draw) and len(draw) < 12:
-        return head, *_brushed(draw)
+        d2, steps = _brushed(draw)
+        return head, "".join(defs) + d2, steps
     return head, "".join(defs), draw
 
 
@@ -81,7 +83,7 @@ FX = {  # BZ72 paint-reveal layers, made from the finished picture
 }
 
 
-def _wrap(text: str, n: int = 22) -> str:
+def _wrap(text: str, n: int = 22, most: int = 5) -> str:
     words, lines, cur = (text or "").split(), [], ""
     for w in words:
         if len(cur) + len(w) + 1 > n and cur:
@@ -91,7 +93,7 @@ def _wrap(text: str, n: int = 22) -> str:
             cur = (cur + " " + w).strip()
     if cur:
         lines.append(cur)
-    return "\n".join(lines[:5])
+    return "\n".join(lines[:most])
 
 
 def _src_png(d: str, i: int, sl: dict, spec: dict) -> str | None:
@@ -130,19 +132,23 @@ def _still(d: str, i: int, sl: dict, spec: dict) -> str:
     out = f"{d}/still{i}.png"
     pic = _src_png(d, i, sl, spec)
     vf = []
+    bg = spec.get("bg", BG)
+    font = HAND if spec.get("hand") and os.path.exists(HAND) else FONT
+    k = 1.25 if font == HAND else 1.0  # her hand font runs small: letter it a little bigger  # BZ115: story Reels sit on her kraft paper
     if pic:
         inp = ["-i", pic]
-        vf.append(f"scale={W - 80}:{H - 520}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color={BG}")
+        vf.append(f"scale={W}:{H}" if sl.get("fill") else
+                  f"scale={W - 80}:{H - 520}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color={bg}")
     else:
         inp = ["-f", "lavfi", "-i", f"color=c={sl.get('bg', '0xffd54a')}:s={W}x{H}"]
     if sl.get("big") and os.path.exists(FONT):
-        open(f"{d}/big{i}.txt", "w").write(_wrap(sl["big"], 14))
-        vf.append(f"drawtext=fontfile={FONT}:textfile={d}/big{i}.txt:fontsize=96:fontcolor=0x2b2112:line_spacing=18"
+        open(f"{d}/big{i}.txt", "w").write(_wrap(sl["big"], int(sl.get("wrap", 14)), 8))
+        vf.append(f"drawtext=fontfile={font}:textfile={d}/big{i}.txt:fontsize={int(int(sl.get('size', 96)) * k)}:fontcolor=0x2b2112:line_spacing=18"
                   f":x=(w-text_w)/2:y=(h-text_h)/2-120")
     if sl.get("text") and os.path.exists(FONT):
         open(f"{d}/cap{i}.txt", "w").write(_wrap(sl["text"], 26))
-        y = "h-470" if pic else "(h/2)+140"
-        vf.append(f"drawtext=fontfile={FONT}:textfile={d}/cap{i}.txt:fontsize=54:fontcolor=0x2b2112:line_spacing=12"
+        y = ("h-430" if font == HAND else "h-470") if pic else "(h/2)+140"
+        vf.append(f"drawtext=fontfile={font}:textfile={d}/cap{i}.txt:fontsize={int(54 * k)}:fontcolor=0x2b2112:line_spacing=12"
                   f":box=1:boxcolor=0xfffaf0@0.92:boxborderw=24:x=(w-text_w)/2:y={y}")
     vf.append("format=rgb24")  # the pencil layer is grey: keep every still in colour so the frames match
     cmd = ["ffmpeg", "-y", "-loglevel", "error"] + inp + ["-frames:v", "1", "-vf", ",".join(vf)]
@@ -153,7 +159,7 @@ def _still(d: str, i: int, sl: dict, spec: dict) -> str:
 def make_slides(spec: dict, rid: str) -> None:
     """BZ72 promo formats: a short slideshow with soft cross-fades (paint-reveal layers, real hive then her
     painting, painting then products then price, three facts, an offer card)."""
-    sl = spec["slides"][:7]
+    sl = spec["slides"][:9]
     durs = [max(0.6, min(4.0, float(x.get("secs", 2.2)))) for x in sl]
     T = 0.4
     os.makedirs("reels/out", exist_ok=True)
@@ -163,10 +169,19 @@ def make_slides(spec: dict, rid: str) -> None:
         for p, t in zip(stills, durs):
             cmd += ["-loop", "1", "-t", f"{t + T:.2f}", "-framerate", str(FPS), "-i", p]
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
-        chain, last, off = [], "[0:v]", 0.0
+        chain, off = [], 0.0
+        src = [f"[{i}:v]" for i in range(len(stills))]
+        if spec.get("kb"):  # BZ115: a slow Ken Burns drift on each picture, alternating zoom in / out
+            for i, t in enumerate(durs):
+                n = max(1, round((t + T) * FPS))
+                z = f"1+0.07*on/{n}" if i % 2 == 0 else f"1.07-0.07*on/{n}"
+                chain.append(f"[{i}:v]scale={W * 3 // 2}:{H * 3 // 2},zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                             f":d=1:s={W}x{H}:fps={FPS},setsar=1[k{i}]")
+                src[i] = f"[k{i}]"
+        last = src[0]
         for i in range(1, len(stills)):
             off += durs[i - 1]
-            chain.append(f"{last}[{i}:v]xfade=transition=fade:duration={T}:offset={off:.2f}[x{i}]")
+            chain.append(f"{last}{src[i]}xfade=transition=fade:duration={T}:offset={off:.2f}[x{i}]")
             last = f"[x{i}]"
         total = sum(durs) + T
         cta_from = sum(durs[:-1])
@@ -182,23 +197,39 @@ EASEL = {"x": 400, "y": 400, "w": 600, "h": 750}   # the canvas on the easel (th
 GROUND = 1380
 
 
+KRAFT, TEAL, AMBER, CREAM, CHAR = "#c9a273", "#2f6f73", "#e0a526", "#f3e6c8", "#2b2620"
+
+
 def _meadow() -> str:
-    """Her meadow behind the easel: soft sky, hills, grass, a few flowers (plain SVG, same every frame)."""
+    """BZ114: her signature backdrop: kraft paper with fibres, ink-line and gouache meadow in her palette, a hive-window
+    border and her monogram. (No gradient sky, round sun or hill bands: that flat look isn't hers any more.)"""
+    import math
     import random
     rng = random.Random(7)
-    o = ['<defs><linearGradient id="bzsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bfe3f7"/>'
-         '<stop offset="1" stop-color="#fff4d6"/></linearGradient></defs>',
-         f'<rect width="{W}" height="{H}" fill="url(#bzsky)"/>',
-         '<ellipse cx="200" cy="1330" rx="520" ry="170" fill="#a9cf86"/><ellipse cx="900" cy="1350" rx="560" ry="190" fill="#9cc47a"/>',
-         f'<rect y="{GROUND}" width="{W}" height="{H - GROUND}" fill="#7fb05a"/>',
-         '<circle cx="930" cy="170" r="70" fill="#fff1a8" opacity=".9"/>']
-    for _ in range(26):
-        x, y = rng.uniform(20, W - 20), rng.uniform(GROUND + 30, H - 40)
-        c = rng.choice(["#ffffff", "#ffd6e8", "#fff27a", "#c9b8ff", "#ffb07a"])
-        o.append(f'<path d="M{x:.0f} {y:.0f} v28" stroke="#4f7d36" stroke-width="3"/>')
-        o += [f'<circle cx="{x + 9 * __import__("math").cos(a):.0f}" cy="{y - 4 + 9 * __import__("math").sin(a):.0f}" r="7" fill="{c}"/>'
-              for a in (0, 1.26, 2.51, 3.77, 5.03)]
-        o.append(f'<circle cx="{x:.0f}" cy="{y - 4:.0f}" r="5" fill="#e9a400"/>')
+    o = [f'<rect width="{W}" height="{H}" fill="{KRAFT}"/>']
+    for _ in range(260):  # paper fibres
+        x, y, a, n = rng.uniform(0, W), rng.uniform(0, H), rng.uniform(0, math.pi), rng.uniform(6, 22)
+        o.append(f'<path d="M{x:.0f} {y:.0f} l{n * math.cos(a):.1f} {n * math.sin(a):.1f}" stroke="{rng.choice([CREAM, "#a9814f"])}" '
+                 f'stroke-width="1.2" opacity=".35"/>')
+    o.append(f'<path d="M0 {GROUND - 40} C 260 {GROUND - 90} 520 {GROUND + 10} 780 {GROUND - 50} S 1040 {GROUND - 30} {W} {GROUND - 60} '
+             f'L {W} {H} L 0 {H} Z" fill="{TEAL}" opacity=".88"/>')
+    o.append(f'<path d="M0 {GROUND - 40} C 260 {GROUND - 90} 520 {GROUND + 10} 780 {GROUND - 50} S 1040 {GROUND - 30} {W} {GROUND - 60}" '
+             f'fill="none" stroke="{CHAR}" stroke-width="5" stroke-linecap="round"/>')
+    for _ in range(40):  # dry-brush grass strokes
+        x, y = rng.uniform(0, W), rng.uniform(GROUND, H - 30)
+        o.append(f'<path d="M{x:.0f} {y:.0f} q{rng.uniform(-8, 8):.0f} -{rng.uniform(30, 70):.0f} {rng.uniform(-14, 14):.0f} -{rng.uniform(60, 110):.0f}" '
+                 f'stroke="{rng.choice([CREAM, "#1f4f52", AMBER])}" stroke-width="{rng.uniform(2, 5):.1f}" fill="none" opacity=".7"/>')
+    for _ in range(14):  # amber flower heads, inked
+        x, y = rng.uniform(40, W - 40), rng.uniform(GROUND + 60, H - 80)
+        o.append(f'<path d="M{x:.0f} {y + 40:.0f} q-6 -20 0 -40" stroke="{CHAR}" stroke-width="3" fill="none"/>')
+        o += [f'<ellipse cx="{x + 11 * math.cos(a):.0f}" cy="{y + 11 * math.sin(a):.0f}" rx="9" ry="6" '
+              f'transform="rotate({math.degrees(a):.0f} {x + 11 * math.cos(a):.0f} {y + 11 * math.sin(a):.0f})" fill="{AMBER}" '
+              f'stroke="{CHAR}" stroke-width="2"/>' for a in (0, 1.26, 2.51, 3.77, 5.03)]
+        o.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="6" fill="{CHAR}"/>')
+    hexw = "540,40 1040,330 1040,1590 540,1880 40,1590 40,330"
+    o.append(f'<polygon points="{hexw}" fill="none" stroke="{CHAR}" stroke-width="9" stroke-linejoin="round" opacity=".85"/>')
+    o.append(f'<text x="{W - 70}" y="{H - 40}" text-anchor="end" font-family="Georgia, serif" font-style="italic" font-size="38" '
+             f'fill="{CHAR}">Buzz</text>')
     return "".join(o)
 
 
@@ -248,12 +279,13 @@ def _buzz(x: float, y: float, k: float, f: int, tip: tuple, paint: str) -> str:
     return (f'<g transform="translate({x:.0f} {y:.0f}) scale({k})">'
             f'<ellipse cx="-8" cy="-24" rx="12" ry="{flap}" fill="#e6f6ff" opacity=".85" stroke="#9cc3d8" stroke-width=".6"/>'
             f'<ellipse cx="-20" cy="-20" rx="10" ry="{flap * .8:.1f}" fill="#e6f6ff" opacity=".7" stroke="#9cc3d8" stroke-width=".6"/>'
-            '<ellipse cx="0" cy="0" rx="26" ry="18" fill="#f5b301"/>'
+            '<ellipse cx="0" cy="0" rx="26" ry="18" fill="#f5b301" stroke="#2b2620" stroke-width="2.2"/>'
             '<path d="M-8 -17 q-5 17 0 34 M4 -18 q-5 18 0 36" stroke="#1e1a10" stroke-width="7" fill="none"/>'
+            '<path d="M12 -12 q6 8 4 22 l-6 -6 l-4 8 q-2 -14 6 -24z" fill="#e98a2a" stroke="#2b2620" stroke-width="1.4"/>'
             '<path d="M-26 0 l-8 3 l8 3z" fill="#1e1a10"/>'
             '<circle cx="22" cy="-4" r="11" fill="#1e1a10"/><circle cx="26" cy="-7" r="3.5" fill="#fff"/>'
-            '<path d="M22 -14 q2 -10 8 -12 M18 -14 q-2 -10 2 -14" stroke="#1e1a10" stroke-width="1.6" fill="none"/>'
-            '<circle cx="30" cy="-26" r="2" fill="#1e1a10"/><circle cx="20" cy="-28" r="2" fill="#1e1a10"/></g>'
+            '<path d="M22 -14 q2 -10 8 -12 M18 -14 q-2 -6 -6 -8 q2 -4 0 -8" stroke="#1e1a10" stroke-width="1.6" fill="none"/>'
+            '<circle cx="30" cy="-26" r="2" fill="#1e1a10"/><circle cx="12" cy="-30" r="2" fill="#1e1a10"/></g>'
             f'<path d="M{sx:.0f} {sy:.0f} L{hx:.0f} {hy:.0f}" stroke="#1e1a10" stroke-width="{2.4 * k:.0f}" stroke-linecap="round"/>'
             f'<path d="M{hx:.0f} {hy:.0f} L{tip[0]:.0f} {tip[1]:.0f}" stroke="#a0662a" stroke-width="{1.6 * k:.0f}" stroke-linecap="round"/>'
             f'<circle cx="{tip[0]:.0f}" cy="{tip[1]:.0f}" r="{1.8 * k:.0f}" fill="{paint}" stroke="#1e1a10" stroke-width="2"/>')
@@ -281,7 +313,7 @@ def easel_frames(spec: dict, fps: int = FPS):
         k = len(draw) if f >= paint_end else max(1, round(len(draw) * (0.12 + 0.88 * (done / max(1, painting_frames)) ** 1.2)))
         if f >= back_end:  # the finished painting, full screen
             yield f, (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 {W} {H}" width="{W}" height="{H}">'
-                      f'<rect width="{W}" height="{H}" fill="#fffaf0"/><svg x="40" y="{(H - 1250) // 2}" width="1000" height="1250" viewBox="0 0 800 1000">'
+                      f'<rect width="{W}" height="{H}" fill="{KRAFT}"/><svg x="40" y="{(H - 1250) // 2}" width="1000" height="1250" viewBox="0 0 800 1000">'
                       f'{defs}{"".join(draw)}</svg></svg>')
             continue
         bob = 14 * math.sin(t * 2 * math.pi * 1.1)
