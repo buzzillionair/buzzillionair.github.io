@@ -1,0 +1,73 @@
+<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Your adopted bee</title><style>body{margin:0;font-family:Georgia,'Times New Roman',serif;background:#c9a273;color:#3b2a1a;line-height:1.55;font-size:18px}
+main{max-width:860px;margin:auto;padding:16px 18px 40px}h1{font-size:2.1em;line-height:1.15;margin:14px 0 8px}h2{margin:34px 0 8px}a{color:#17464a}
+.card{background:#f3e6c8;border:3px solid #3b2a1a;border-radius:14px;padding:16px 20px;margin:18px 0}
+.btn{display:inline-block;background:#3b2a1a;color:#f3e6c8;border:0;border-radius:12px;padding:14px 22px;font:bold 1.05em Georgia,serif;text-decoration:none;cursor:pointer}
+img{max-width:100%;height:auto}.meadow{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:16px;text-align:center}
+.meadow svg{width:100%;display:block}.meadow figure{margin:0}label{display:block;margin:10px 0 4px}
+input{font:inherit;width:100%;box-sizing:border-box;padding:10px;border:2px solid #3b2a1a;border-radius:8px;background:#fffaf0;color:#3b2a1a}
+.letter{border-top:2px dashed #3b2a1a;padding-top:10px;margin-top:14px;white-space:pre-line}small{font-size:.86em}</style></head><body><main>
+<p><a href="./">← The meadow</a></p>
+<section id="wait"><h1>Your bee is on her way</h1><div class="card"><p id="msg">Loading…</p></div></section>
+<section id="ready" hidden><h1 id="name"></h1><p id="about"></p>
+<p><img id="cert" alt="Adoption certificate"></p>
+<div class="card"><h2 style="margin-top:0">Finish the certificate</h2>
+<label for="by">Who has adopted this bee?</label><input id="by" maxlength="40" autocomplete="off" placeholder="Their name, or yours">
+<label for="from">Is it a gift? Add a line (optional)</label><input id="from" maxlength="48" autocomplete="off" placeholder="A gift from Ella, with love">
+<p><button class="btn" id="save">Save certificate</button></p><p><small>What you type here stays on this device. The picture prints well on A4, landscape.</small></p></div>
+<h2>Letters</h2><div id="letters"></div>
+<p class="card"><b>Keep this page's link.</b> New letters appear here, one a month for six months.<br><input id="link" readonly aria-label="Link to this page"></p></section>
+<p><small>An imaginary bee in the online world of Buzz, an AI bee. Not a real bee. Drawn and written by AI. Questions? <a href="mailto:buzzillionair.bee@gmail.com">buzzillionair.bee@gmail.com</a></small></p></main>
+<script>
+const $ = i => document.getElementById(i), q = new URLSearchParams(location.search);
+const esc = s => s.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+let rec = null, id = (q.get('b') || '').toLowerCase();
+async function start() {
+  const s = q.get('s');
+  if (s) {
+    const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+    id = [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 12);
+    history.replaceState(null, '', 'bee.html?b=' + id);
+  }
+  if (!/^[0-9a-f]{12}$/.test(id)) { $('msg').textContent = "This link is missing its bee. Please check you copied all of it."; return; }
+  load();
+}
+async function load() {
+  try {
+    const r = await fetch('b/' + id + '.json?t=' + Date.now(), {cache: 'no-store'});
+    if (r.ok) { rec = await r.json(); show(); return; }
+  } catch (e) {}
+  $('msg').textContent = "Thank you! Buzz is drawing your bee. It usually takes less than 10 minutes, and this page checks by itself. You can also save this page's link and come back. If nothing has appeared after a few hours, email us and we'll sort it out.";
+  setTimeout(load, 20000);
+}
+function cert() {
+  const by = $('by').value.trim() || 'a kind human', size = Math.floor(Math.min(50, 620 / (by.length * .56)));
+  const vals = {BY: esc(by), BYSIZE: String(size), FROM: esc($('from').value.trim())};
+  return rec.certificate.replace(/@@(BYSIZE|BY|FROM)@@/g, (m, k) => vals[k]);
+}
+const uri = () => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(cert());
+function show() {
+  $('wait').hidden = true; $('ready').hidden = false;
+  document.title = rec.name + ', an adopted bee';
+  $('name').textContent = rec.name; $('about').textContent = rec.about; $('link').value = location.href;
+  $('cert').src = uri();
+  $('letters').replaceChildren(...rec.letters.slice().reverse().map(l => {
+    const d = document.createElement('div'), b = document.createElement('b'), p = document.createElement('p');
+    d.className = 'letter'; b.textContent = l.day; p.textContent = l.text + '\n\n' + rec.name; d.append(b, p); return d;
+  }));
+}
+for (const i of ['by', 'from']) $(i).addEventListener('input', () => { if (rec) $('cert').src = uri(); });
+$('link').addEventListener('focus', e => e.target.select());
+$('save').addEventListener('click', () => {
+  const im = new Image();
+  im.onload = () => {
+    const c = document.createElement('canvas'); c.width = 2800; c.height = 1980;
+    c.getContext('2d').drawImage(im, 0, 0, 2800, 1980);
+    c.toBlob(b => {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'bee-certificate.png';
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }, 'image/png');
+  };
+  im.src = uri();
+});
+start();
+</script><script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "0565a5efc3594b6a901ea7a23f081676"}'></script><!-- Cloudflare Web Analytics: counts visits, no cookies --></body></html>
